@@ -80,5 +80,12 @@
   "firmware": "MPC OS 3.10.1",
   "date": "2026-11-22",
   "note": "The release aarch64 .so installed over 2.0.3 in VST2 Plugins: Bend Down, wave numbers above 128 on a card, and the ROM error message checked on the device."
+ },
+ {
+  "version": "2.0.5",
+  "device": "MPC Live III (Gen2)",
+  "firmware": "MPC OS 3.10.1",
+  "date": "2026-12-20",
+  "note": "Icon-only release (Sounds mode tile and Track Edit icon): same plugin files as 2.0.4, tested on this device on 2026-11-22."
  }
 ]
