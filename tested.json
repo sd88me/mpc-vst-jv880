@@ -87,5 +87,12 @@
   "firmware": "MPC OS 3.10.1",
   "date": "2026-12-20",
   "note": "Icon-only release (Sounds mode tile and Track Edit icon): same plugin files as 2.0.4, tested on this device on 2026-11-22."
+ },
+ {
+  "version": "2.0.6",
+  "device": "MPC Live III (Gen2)",
+  "firmware": "MPC OS 3.11.0",
+  "date": "2026-12-26",
+  "note": "The aarch64 .so of this code (before the version number changed) installed over 2.0.5 in VST2 Plugins: a project with a JV-880 and a newly added JV-880 track both load without a freeze."
  }
 ]
