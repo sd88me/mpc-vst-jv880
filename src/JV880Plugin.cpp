@@ -2,7 +2,9 @@
 // (src/dsp/jv880_plugin.cpp, a Schwung plugin_api_v2 module: nukeykt/giulioz core, patch browser, NVRAM parameters, state).
 //
 // Signal flow: host MIDI -> CC 20-35 / NRPN parameter control (as 1.x) or the engine -> the engine's own emulator thread fills a
-// ring at 44.1 kHz -> render_block(128 frames, int16) -> a 128-frame FIFO here -> the host's block (any size).
+// ring at 44.1 kHz -> render_block(128 frames, int16) -> a 128-frame FIFO here -> the host's block (any size). When the host prepares
+// the plugin at another rate (an export or a project preview can), the 44.1 kHz audio goes through RateBridge to the host's rate
+// first; without it the audio came out sharp (at 48 kHz about 1.5 semitones, #26).
 //
 // Parameters: the 1.0.9 build's 472 in the same order (params.json -> tools/sdk/gen_sdk_params.py -> params_gen.h).
 //   * value params (kPolled): a host change goes to the engine as its own set_param string. The engine changes most of them by
@@ -29,6 +31,7 @@
 
 #include "dsp/plugin_api_v1.h"
 #include "params_gen.h"
+#include "rate_bridge.h"
 
 #include <pthread.h>
 #include <fstream>
@@ -230,7 +233,19 @@ public:
         delete[] stepMag_;
     }
 
-    void prepare(double, int maxBlockSize) override { setHostBlock(maxBlockSize, true); }
+    void prepare(double sampleRate, int maxBlockSize) override
+    {
+        if (!inst_) return;
+        {
+            Lock l(this);   // process() may be running: it uses the bridge under the same lock
+            const bool was = bridge_.active();
+            const bool now = bridge_.configure(sampleRate);
+            bridged_.store(now, std::memory_order_release);
+            if (was != now) pos_ = kBlock;   // the other path starts on a fresh engine block
+            hostBlock_ = 0;                  // the engine's read-ahead depends on the rate too: always send it again
+        }
+        setHostBlock(maxBlockSize, true);
+    }
 
     // The engine keeps one host block (plus a margin) of audio ready: process() takes a whole block's worth of 128-frame
     // engine blocks back to back. The size prepare() announces is taken as it is, so a smaller buffer chosen later brings
@@ -242,7 +257,7 @@ public:
         if (announced ? frames == hostBlock_ : frames <= hostBlock_) return;
         hostBlock_ = frames;
         char b[16];
-        std::snprintf(b, sizeof b, "%d", frames);
+        std::snprintf(b, sizeof b, "%d", bridge_.engineFrames(frames));   // engine (44.1 kHz) frames per host block
         api_->set_param(inst_, "host_block", b);
     }
 
@@ -268,6 +283,15 @@ public:
         }
         float* L = ctx.outputs[0];
         float* R = ctx.numOutputs > 1 ? ctx.outputs[1] : nullptr;
+        if (bridged_.load(std::memory_order_acquire))   // the host is not at 44.1 kHz (an export or a project preview can do that)
+        {
+            Lock l(this);
+            if (bridge_.active())
+            {
+                bridge_.pull(L, R, ctx.numFrames, [this](int16_t* b) { api_->render_block(inst_, b, kBlock); });
+                return;
+            }
+        }
         for (int i = 0; i < ctx.numFrames; ++i)
         {
             if (pos_ >= kBlock)
@@ -1078,6 +1102,8 @@ private:
     int16_t block_[kBlock * 2] = {0};
     int pos_ = kBlock;
     int hostBlock_ = 0;   // the largest host block seen (frames), as told to the engine
+    RateBridge bridge_;                   // 44.1 kHz -> the host's rate when the host prepares another rate (under lock_)
+    std::atomic<bool> bridged_{false};    // bridge_.active(), readable without the lock
     int nrpn_ = -1, nrpnMsb_ = 0;
     uint32_t lastRev_ = 0, patchSig_ = 0;
     int cursor_ = 0;
